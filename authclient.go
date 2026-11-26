@@ -4,22 +4,39 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
+	"net/url"
 
 	auth "github.com/NarsilWorks-Inc/appcore/api/dto"
+	"github.com/gbrlsnchs/jwt/v3"
 	"github.com/go-chi/chi"
+	"github.com/segmentio/ksuid"
 )
 
-type AuthClient struct {
-	path           string
-	authBaseUrl    string
-	redirectUrl    string
-	applicationId  string
-	cookieSameSite http.SameSite
-	cookiePath     string
-	cookieMaxAge   int
-	cookieDomain   string
-}
+type (
+	AuthClient struct {
+		path                string
+		authBaseUrl         string
+		redirectUrl         string
+		applicationId       string
+		cookieSameSite      http.SameSite
+		cookiePath          string
+		cookieDomain        string
+		cookieDefaultMaxAge int
+		sessionMaxAge       int
+		jwtSecret           string
+		clientId            string
+	}
+
+	CustomPayload struct {
+		jwt.Payload
+		UserName      string
+		Domain        string
+		ApplicationID string
+		DeviceID      string
+		TenantID      string
+		Verification  string
+	}
+)
 
 type OAuthData struct {
 	Type          *string           `json:"type,omitempty"`
@@ -40,19 +57,30 @@ func New(cfg AuthClientConfig) *AuthClient {
 	if cp == "" {
 		cp = "/"
 	}
-	cma := cfg.CookieMaxAge
-	if cma == 0 {
-		cma = 1296000 // 15 days
+	dma := cfg.CookieDefaultMaxAge
+	if dma == 0 {
+		dma = 1296000 // 15 days
+	}
+	sma := cfg.SessionMaxAge
+	if sma == 0 {
+		sma = 600 // 10 minutes
+	}
+	jsk := cfg.JWTSecret
+	if jsk == "" {
+		jsk = "this-is-a-sample-hmac-secret-key"
 	}
 
 	return &AuthClient{
-		path:           cfg.Path,
-		authBaseUrl:    cfg.AuthBaseURL,
-		applicationId:  cfg.ApplicationID,
-		cookieSameSite: css,
-		cookiePath:     cp,
-		cookieMaxAge:   cma,
-		cookieDomain:   cfg.CookieDomain,
+		path:                cfg.Path,
+		authBaseUrl:         cfg.AuthBaseURL,
+		applicationId:       cfg.ApplicationID,
+		clientId:            cfg.ClientID,
+		jwtSecret:           jsk,
+		cookieSameSite:      css,
+		cookiePath:          cp,
+		cookieDefaultMaxAge: dma,
+		cookieDomain:        cfg.CookieDomain,
+		sessionMaxAge:       sma,
 	}
 }
 
@@ -137,7 +165,7 @@ func (obj *AuthClient) resultHandler(w http.ResponseWriter, r *http.Request) {
 	// Store new cookies or write sessionStorage
 
 	// login
-	quoted, login := quotedCookieValue(*oad.UserInfo.UserName)
+	quoted, login := clearQuotedValue(*oad.UserInfo.UserName)
 	http.SetCookie(w,
 		&http.Cookie{
 			Name:     *oad.ApplicationID + "-login",
@@ -145,67 +173,127 @@ func (obj *AuthClient) resultHandler(w http.ResponseWriter, r *http.Request) {
 			Value:    login,
 			SameSite: obj.cookieSameSite,
 			Path:     obj.path,
-			MaxAge:   obj.cookieMaxAge, // 15 days
+			MaxAge:   obj.cookieDefaultMaxAge,
 			Domain:   obj.cookieDomain,
 			HttpOnly: true,
 		})
 
-	quoted, appdomain := quotedCookieValue(*oad.UserInfo.UserName)
+	// quoted, appdomain := quotedCookieValue(*oad.UserInfo.UserName)
+	// http.SetCookie(w,
+	// 	&http.Cookie{
+	// 		Name:     *oad.ApplicationID + "-appdomain",
+	// 		Quoted:   quoted,
+	// 		Value:    login,
+	// 		SameSite: obj.cookieSameSite,
+	// 		Path:     obj.path,
+	// 		MaxAge:   obj.cookieMaxAge, // 15 days
+	// 		HttpOnly: true,
+	// 	})
+
+	authUrl, err := url.Parse(obj.authBaseUrl)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("invalid auth base url: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+
+	audiUrl, err := url.Parse(obj.redirectUrl)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("invalid redirect url: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+	aud := []string{
+		audiUrl.Scheme + "://" + audiUrl.Host,
+	}
+
+	// Get device id. Page should have issued it already. But if not yet issued, create
+	deviceId, exists := getCookieValue(r, obj.applicationId+"-device")
+	if !exists {
+		http.SetCookie(w,
+			&http.Cookie{
+				Name:     *oad.ApplicationID + "-device",
+				Value:    ksuid.New().String(),
+				SameSite: obj.cookieSameSite,
+				Path:     obj.path,
+				MaxAge:   34560000,
+				Domain:   obj.cookieDomain,
+			})
+	}
+
+	sk, err := sanitizeSecretKey(obj.jwtSecret)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("invalid secret key: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+
+	vfyEnc, err := encodeVerification(obj.clientId, sk)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("verification encoding error: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+
+	// Generate session access token. This expires in the session max age
+	accessToken, err :=
+		jwt.Sign(&CustomPayload{
+			Payload: jwt.Payload{
+				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+				ExpirationTime: jwtNowAdjust(obj.sessionMaxAge),
+				NotBefore:      jwtNowAdjust(0),
+				Audience:       jwt.Audience(aud),
+				IssuedAt:       jwtNowAdjust(0),
+			},
+			UserName:      login,
+			ApplicationID: obj.applicationId,
+			DeviceID:      deviceId,
+			Verification:  vfyEnc,
+		}, jwt.NewHS256([]byte(sk)))
+	if err != nil {
+		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
 	http.SetCookie(w,
 		&http.Cookie{
-			Name:     *oad.ApplicationID + "-appdomain",
-			Quoted:   quoted,
-			Value:    login,
+			Name:     *oad.ApplicationID + "-sessionid",
+			Value:    string(accessToken),
 			SameSite: obj.cookieSameSite,
 			Path:     obj.path,
-			MaxAge:   obj.cookieMaxAge, // 15 days
+			MaxAge:   obj.sessionMaxAge,
+			Domain:   obj.cookieDomain,
+			HttpOnly: true,
+		})
+
+	// Generate refresh token. This expires the same as the login cookie. Used to regenerate the session token when it expires
+	refreshToken, err :=
+		jwt.Sign(&CustomPayload{
+			Payload: jwt.Payload{
+				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+				ExpirationTime: jwtNowAdjust(obj.sessionMaxAge),
+				NotBefore:      jwtNowAdjust(0),
+				Audience:       jwt.Audience(aud),
+				IssuedAt:       jwtNowAdjust(0),
+			},
+			UserName:      login,
+			ApplicationID: obj.applicationId,
+			DeviceID:      deviceId,
+			Verification:  vfyEnc,
+		}, jwt.NewHS256([]byte(sk)))
+	if err != nil {
+		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+	http.SetCookie(w,
+		&http.Cookie{
+			Name:     *oad.ApplicationID + "-refresh",
+			Value:    string(refreshToken),
+			SameSite: obj.cookieSameSite,
+			Path:     obj.path,
+			MaxAge:   obj.cookieDefaultMaxAge,
+			Domain:   obj.cookieDomain,
 			HttpOnly: true,
 		})
 
 	// Standard cookies and refresh tokens at least 15 days
-	p.SetPageCookie(w, "appdomain", jwti.Domain, pb.Domain(*pgSvr.Settings.CookieDomain), pb.MaxAge(1296000))
-
-	// Standard token result
-	p.SetPageCookie(w, "refresh", tkn.RefreshToken, pb.Domain(*pgSvr.Settings.CookieDomain), pb.MaxAge(1296000))
-
-	// Access token expires as set by the expires in
-	// The sessionid access token is the resource token.
-	// This will be used for the resource's own API (not AppCore or any authorization server)
-	p.SetPageCookie(w, "sessionid", tkn.AccessToken, pb.Domain(*pgSvr.Settings.CookieDomain), pb.MaxAge(tkn.ExpiresIn))
+	//p.SetPageCookie(w, "appdomain", jwti.Domain, pb.Domain(*pgSvr.Settings.CookieDomain), pb.MaxAge(1296000))
 
 	// Redirect the page
 	http.Redirect(w, r, obj.redirectUrl, http.StatusFound)
-}
-
-func SetCookie(w http.ResponseWriter, name, value, domain string) {
-	fidx := strings.Index(value, `"`)
-	lidx := strings.LastIndex(value, `"`)
-	if fidx != -1 || lidx != -1 {
-		value = strings.ReplaceAll(value, `"`, "")
-	}
-	cookie := http.Cookie{
-		Name:     name,
-		Quoted:   fidx != -1 && lidx != -1,
-		Value:    value,
-		SameSite: http.SameSiteLaxMode,
-		Path:     "/",
-		Domain:   "",
-		MaxAge:   1296000, // 15 days
-		HttpOnly: true,
-	}
-	http.SetCookie(w, &cookie)
-}
-
-func quotedCookieValue(value string) (bool, string) {
-	value = strings.TrimSpace(value)
-	if value == "" || len(value) == 1 {
-		return false
-	}
-	fidx := value[0:1]
-	lidx := value[len(value)-1:]
-	quoted := fidx == `"` && lidx == `"`
-	if quoted {
-		value = strings.ReplaceAll(value, `"`, "")
-	}
-	return quoted, value
 }
