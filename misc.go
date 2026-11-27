@@ -104,3 +104,52 @@ func encodeVerification(plainVfy string, secretKey string) (string, error) {
 	vfbs := base64.RawStdEncoding.EncodeToString(vfb)
 	return vfbs, nil
 }
+
+func isJwtValid(token, secretKey string, validateTimes bool) error {
+	sk, err := sanitizeSecretKey(secretKey)
+	if err != nil {
+		return err
+	}
+
+	// Parse JWT
+	HMAC := jwt.NewHS256([]byte(sk))
+
+	var (
+		pl CustomPayload
+	)
+
+	// Validate claims "iat", "exp" and "aud".
+	if validateTimes {
+		now := time.Now().UTC()
+		// Use jwt.ValidatePayload to build a jwt.VerifyOption.
+		// Validators are run in the order informed.
+		validator := jwt.ValidatePayload(
+			&pl.Payload,
+			jwt.IssuedAtValidator(now),
+			jwt.ExpirationTimeValidator(now),
+			jwt.NotBeforeValidator(now))
+		_, err = jwt.Verify([]byte(token), HMAC, &pl, validator)
+	} else {
+		_, err = jwt.Verify([]byte(token), HMAC, &pl)
+	}
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (obj *AuthClient) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
+	quoted, value := clearQuotedValue(value)
+	http.SetCookie(w,
+		&http.Cookie{
+			Name:     name,
+			Value:    value,
+			Quoted:   quoted,
+			SameSite: obj.cookieSameSite,
+			Path:     obj.cookiePath,
+			MaxAge:   maxAge,
+			Domain:   obj.cookieDomain,
+			HttpOnly: true,
+		})
+}
