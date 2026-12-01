@@ -5,14 +5,13 @@ go 1.25.0
 require (
 	github.com/NarsilWorks-Inc/appcore/api v0.0.0-20260518030932-ad6375343824
 	github.com/gbrlsnchs/jwt/v3 v3.0.1
-	github.com/go-chi/chi v1.5.5
+	github.com/go-chi/chi/v5 v5.2.5
 	github.com/segmentio/ksuid v1.0.4
 )
 
 require (
 	github.com/NarsilWorks-Inc/datahelperlite v0.1.30 // indirect
 	github.com/eaglebush/datainfo v0.1.0 // indirect
-	github.com/go-chi/chi/v5 v5.2.5 // indirect
 	github.com/magefile/mage v1.17.2 // indirect
 	github.com/pentalion/common v0.1.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect

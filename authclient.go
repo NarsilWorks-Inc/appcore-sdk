@@ -1,18 +1,24 @@
 package authclient
 
 import (
+	"embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"text/template"
+	"time"
 
 	auth "github.com/NarsilWorks-Inc/appcore/api/dto"
 	"github.com/gbrlsnchs/jwt/v3"
-	"github.com/go-chi/chi"
+	"github.com/go-chi/chi/v5"
 	"github.com/segmentio/ksuid"
 )
+
+//go:embed _templates/*.html
+var defaultFS embed.FS
 
 type (
 	AuthClient struct {
@@ -26,9 +32,15 @@ type (
 		sessionMaxAge         int
 		jwtSecret             string
 		clientId              string
-		switchCompanyTemplate string
+		responseType          string
+		state                 string
+		scope                 string
+		templates             map[string]string
 		switchCompanyFormName string
-		showLoginTemplate     string
+		userDomains           string
+
+		// Template variables
+		Data any
 	}
 
 	CustomPayload struct {
@@ -78,20 +90,35 @@ func New(cfg AuthClientConfig) *AuthClient {
 	if scfn == "" {
 		scfn = "company"
 	}
+	scope := cfg.OAuthScope
+	if scope == "" {
+		scope = "user.name user.ideal user.display user.email"
+	}
+	state := cfg.OAuthState
+	if state == "" {
+		state, _ = encodeURLStable(fmt.Sprintf("%s-%s-%d", cfg.OAuthApplicationID, cfg.OAuthClientID, time.Now().UTC().UnixNano()), jsk)
+	}
+	respType := cfg.OAuthResponseType
+	if respType == "" {
+		respType = "code"
+	}
 
 	return &AuthClient{
 		authBaseUrl:           cfg.AuthBaseURL,
-		applicationId:         cfg.ApplicationID,
-		clientId:              cfg.ClientID,
+		applicationId:         cfg.OAuthApplicationID,
+		clientId:              cfg.OAuthClientID,
 		jwtSecret:             jsk,
 		cookieSameSite:        css,
 		cookiePath:            cp,
 		cookieDefaultMaxAge:   dma,
 		cookieDomain:          cfg.CookieDomain,
 		sessionMaxAge:         sma,
-		showLoginTemplate:     cfg.ShowLoginTemplate,
-		switchCompanyTemplate: cfg.SwitchCompanyTemplate,
+		templates:             cfg.Templates,
 		switchCompanyFormName: scfn,
+		state:                 state,
+		scope:                 scope,
+		responseType:          respType,
+		Data:                  cfg.Data,
 	}
 }
 
@@ -117,13 +144,52 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 	return nil
 }
 
+func (obj *AuthClient) RefreshToken(w http.ResponseWriter, r *http.Request) {
+
+}
+
 // showLogin renders the page w
 func (obj *AuthClient) showLogin(w http.ResponseWriter, r *http.Request) {
+	if obj.clientId == "" {
+		http.Error(w, "client id is not set", http.StatusNoContent)
+		return
+	}
+	if obj.applicationId == "" {
+		http.Error(w, "application id is not set", http.StatusNoContent)
+		return
+	}
 
-	return
+	parent, err := parseFile(template.New("main.html"), obj.templates, TEMPL_MAIN_LAYOUT)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	// Insert a function to get the user domains array
+	childFuncs := template.FuncMap{
+		"ApplicationID": func() any { return obj.applicationId },
+		"ClientID":      func() any { return obj.clientId },
+		"State":         func() any { return obj.state },
+		"Scope":         func() any { return obj.scope },
+	}
+
+	child, err := parseFile(parent.Funcs(childFuncs), obj.templates, TEMPL_SHOW_LOGIN)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	if err = child.ExecuteTemplate(w, "main.html", obj.Data); err != nil {
+		http.Error(w, fmt.Sprintf("template execution error: %s", err), http.StatusNoContent)
+		return
+	}
 }
 
 func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		return
+	}
+
 	r.ParseForm()
 	getVal := func(key string) *string {
 		if !r.Form.Has(key) {
@@ -280,8 +346,11 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 
 	if oad.RequireCompany {
 		// Validate template, get cookies for later session update
-		obj.showSwitchCompany(w, r)
-		return
+		if oad.Domains != nil || *oad.Domains != "" {
+			obj.userDomains = *oad.Domains
+			obj.showSwitchCompany(w, r)
+			return
+		}
 	}
 
 	// Redirect the page
@@ -289,8 +358,42 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 }
 
 func (obj *AuthClient) showSwitchCompany(w http.ResponseWriter, r *http.Request) {
+	if obj.clientId == "" {
+		http.Error(w, "client id is not set", http.StatusNoContent)
+		return
+	}
+	if obj.applicationId == "" {
+		http.Error(w, "application id is not set", http.StatusNoContent)
+		return
+	}
+	if obj.userDomains == "" {
+		http.Error(w, "no company to switch to", http.StatusNoContent)
+		return
+	}
 
-	return
+	parent, err := parseFile(template.New("main.html"), obj.templates, TEMPL_MAIN_LAYOUT)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	// Insert a function to get the user domains array
+	childFuncs := template.FuncMap{
+		"FormSelectName": func() any { return strings.Split(obj.switchCompanyFormName, ",") },
+		"UserDomains":    func() any { return strings.Split(obj.userDomains, ",") },
+		"ActionURL":      func() any { return obj.redirectUrl },
+	}
+
+	child, err := parseFile(parent.Funcs(childFuncs), obj.templates, TEMPL_SWITCH_COMPANY)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	if err = child.ExecuteTemplate(w, "main.html", obj.Data); err != nil {
+		http.Error(w, fmt.Sprintf("template execution error: %s", err), http.StatusNoContent)
+		return
+	}
 }
 
 func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {

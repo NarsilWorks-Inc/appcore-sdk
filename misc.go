@@ -3,12 +3,15 @@ package authclient
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/gbrlsnchs/jwt/v3"
@@ -60,12 +63,12 @@ func sanitizeSecretKey(sk string) (string, error) {
 	return sk, fmt.Errorf("secret is neither a valid base-encoded 32-byte key nor a 32-character plain string")
 }
 
-func unixt(unixts int64) *jwt.Time {
-	if unixts <= 0 {
-		return nil
-	}
-	return &jwt.Time{Time: time.Unix(unixts, 0).UTC()}
-}
+// func unixt(unixts int64) *jwt.Time {
+// 	if unixts <= 0 {
+// 		return nil
+// 	}
+// 	return &jwt.Time{Time: time.Unix(unixts, 0).UTC()}
+// }
 
 func jwtNowAdjust(secs int) *jwt.Time {
 	untm := time.Now().UTC().Add(time.Duration(secs) * time.Second)
@@ -103,6 +106,21 @@ func encodeVerification(plainVfy string, secretKey string) (string, error) {
 	vfb := gcm.Seal(nonce, nonce, []byte(plainVfy), nil)
 	vfbs := base64.RawStdEncoding.EncodeToString(vfb)
 	return vfbs, nil
+}
+
+func encodeURLStable(plainText string, secretKey string) (string, error) {
+	sk, err := sanitizeSecretKey(secretKey)
+	if err != nil {
+		return "", err
+	}
+	data := base64.RawURLEncoding.EncodeToString([]byte(plainText))
+
+	mac := hmac.New(sha256.New, []byte(sk))
+	_, _ = mac.Write([]byte(data))
+
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+
+	return data + "." + sig, nil
 }
 
 func isJwtValid(token, secretKey string, validateTimes bool) error {
@@ -152,4 +170,11 @@ func (obj *AuthClient) setCookie(w http.ResponseWriter, name, value string, maxA
 			Domain:   obj.cookieDomain,
 			HttpOnly: true,
 		})
+}
+
+func parseFile(t *template.Template, templates map[string]string, name string) (*template.Template, error) {
+	if customPath, ok := templates[name]; ok {
+		return t.ParseFiles(customPath)
+	}
+	return t.ParseFS(defaultFS, "_templates/"+name+".html")
 }

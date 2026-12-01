@@ -1,0 +1,16 @@
+{{ define "content"}}
+    <button onclick="showLoginPopup()">Use Login</button>
+    <script type="text/javascript">
+        async function showLoginPopup() {
+            let auth = new AuthClient({
+                authorityTargetUrl: "https://appcore-dev.vdimdci.com.ph",
+                applicationId: "{{.ApplicationID}}",
+                clientId: "{{.ClientID}}",
+                scope: "{{.Scope}}",
+                state: "{{.State}}"
+            })
+            let result = await auth.login();
+        }
+    </script>
+    <script src="https://appcore-dev.vdimdci.com.ph/static/sdk/js/v1/auth.js" type="text/javascript"></script>
+{{end}}
