@@ -4,17 +4,19 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"text/template"
 	"time"
 
 	auth "github.com/NarsilWorks-Inc/appcore/api/dto"
+	ub "github.com/eaglebush/urlbuilder"
 	"github.com/gbrlsnchs/jwt/v3"
 	"github.com/go-chi/chi/v5"
 	"github.com/segmentio/ksuid"
+	rqt "github.com/stdutil/http"
 )
 
 //go:embed _templates/*.html
@@ -38,6 +40,7 @@ type (
 		templates             map[string]string
 		switchCompanyFormName string
 		userDomains           string
+		routePath             string
 
 		// Template variables
 		Data any
@@ -52,6 +55,16 @@ type (
 		TenantID      string
 		Verification  string
 	}
+
+	// OAuthTokenResult represents authorization provider's response for token request
+	OAuthTokenResult struct {
+		TokenType             string `json:"token_type,omitempty"`
+		AccessToken           string `json:"access_token,omitempty"`
+		AccessTokenExpiresIn  int    `json:"access_token_expires_in,omitempty"`
+		RefreshToken          string `json:"refresh_token,omitempty"`
+		RefreshTokenExpiresIn int    `json:"refresh_token_expires_in,omitempty"`
+		Scope                 string `json:"scope,omitempty"`
+	}
 )
 
 type OAuthData struct {
@@ -63,6 +76,7 @@ type OAuthData struct {
 	RedirectURL    *string           `json:"redirect_url,omitempty"`
 	RequireCompany bool              `json:"require_company"`
 	UserInfo       *auth.UserAccount `json:"user_info,omitempty"`
+	SessionExpiry  int               `json:"session_expiry,omitempty"`
 }
 
 func New(cfg AuthClientConfig) *AuthClient {
@@ -118,6 +132,7 @@ func New(cfg AuthClientConfig) *AuthClient {
 		state:                 state,
 		scope:                 scope,
 		responseType:          respType,
+		redirectUrl:           cfg.OAuthRedirectURL,
 		Data:                  cfg.Data,
 	}
 }
@@ -136,6 +151,8 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 		path = strings.TrimSuffix(path, "/")
 	}
 
+	obj.routePath = path
+
 	r.Get(path+"/login", obj.showLogin)
 	r.Post(path+"/result", obj.loginResultHandler)
 
@@ -144,24 +161,98 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 	return nil
 }
 
-func (obj *AuthClient) RefreshToken(w http.ResponseWriter, r *http.Request) {
+// RefreshToken checks for the current session and renews the session if not found in the cookies.
+//
+// A successful refresh will update the user session
+func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
 
+		_, err := url.Parse(obj.authBaseUrl)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("invalid auth base url: %s", err.Error()), http.StatusInternalServerError)
+			return
+		}
+
+		appId := obj.applicationId
+
+		// If the session is there, proceed to the next handler
+		accTkn, exists := getCookieValue(r, appId+"-sessionid")
+		if !exists || accTkn == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// If the refresh token is there, redirect to login
+		refTkn, exists := getCookieValue(r, appId+"-refresh")
+		if exists || refTkn != "" {
+			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
+			return
+		}
+
+		domain, _ := getCookieValue(r, appId+"-appdomain")
+
+		rs := rqt.CreateApi[*OAuthTokenResult](
+			ub.NewUrl(
+				obj.authBaseUrl,
+				ub.Query("mode", "refresh-token"),
+				ub.Query("domain", domain),
+				ub.EndPathWithSlash(true),
+			).Build(),
+			"{}",
+			rqt.Headers(
+				map[string]string{
+					"Authorization": "Bearer " + refTkn,
+				}),
+		)
+		if !rs.OK() || rs.Data == nil {
+			fmt.Printf("Error on RefreshToken: %s", rs.MessagesToString())
+
+			// Invalidate cookies
+			obj.setCookie(w, appId+"-login", "", -1)
+			obj.setCookie(w, appId+"-appdomain", "", -1)
+
+			// Standard token result
+			obj.setCookie(w, appId+"-refresh", "", -1)
+
+			// Show login but refresh page
+			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
+			return
+		}
+		ors := rs.Data
+
+		// Write only the session id
+		obj.setCookie(w, appId+"-sessionid", ors.AccessToken, ors.AccessTokenExpiresIn)
+
+		// Instead of serving the url requested, we redirect to it
+		// because the session needs to be retrieved from the browser
+		http.Redirect(w, r, r.RequestURI, http.StatusFound)
+	})
 }
 
 // showLogin renders the page w
 func (obj *AuthClient) showLogin(w http.ResponseWriter, r *http.Request) {
 	if obj.clientId == "" {
-		http.Error(w, "client id is not set", http.StatusNoContent)
+		http.Error(w, "client id is not set", http.StatusInternalServerError)
 		return
 	}
 	if obj.applicationId == "" {
-		http.Error(w, "application id is not set", http.StatusNoContent)
+		http.Error(w, "application id is not set", http.StatusInternalServerError)
 		return
 	}
 
-	parent, err := parseFile(template.New("main.html"), obj.templates, TEMPL_MAIN_LAYOUT)
+	_, err := url.Parse(obj.authBaseUrl)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		http.Error(w, fmt.Sprintf("invalid auth base url: %s", err.Error()), http.StatusInternalServerError)
+		return
+	}
+
+	parent, err := parseFile(template.New("root"), obj.templates, TEMPL_MAIN_LAYOUT)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err.Error()), http.StatusInternalServerError)
 		return
 	}
 
@@ -171,16 +262,18 @@ func (obj *AuthClient) showLogin(w http.ResponseWriter, r *http.Request) {
 		"ClientID":      func() any { return obj.clientId },
 		"State":         func() any { return obj.state },
 		"Scope":         func() any { return obj.scope },
+		"RedirectURL":   func() any { return obj.redirectUrl },
+		"AuthBaseURL":   func() any { return obj.authBaseUrl },
 	}
 
 	child, err := parseFile(parent.Funcs(childFuncs), obj.templates, TEMPL_SHOW_LOGIN)
 	if err != nil {
-		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusInternalServerError)
 		return
 	}
 
-	if err = child.ExecuteTemplate(w, "main.html", obj.Data); err != nil {
-		http.Error(w, fmt.Sprintf("template execution error: %s", err), http.StatusNoContent)
+	if err = child.ExecuteTemplate(w, "layout", obj.Data); err != nil {
+		http.Error(w, fmt.Sprintf("template execution error: %s", err), http.StatusInternalServerError)
 		return
 	}
 }
@@ -212,9 +305,21 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	var rc bool
-	rcstr := getVal("require_company")
-	rc, _ = strconv.ParseBool(*rcstr)
+	var (
+		rc    bool
+		str   *string
+		stexp int
+	)
+	if str = getVal("require_company"); str != nil {
+		rc, _ = strconv.ParseBool(*str)
+	}
+
+	if str = getVal("session_expiry"); str != nil {
+		stexp, _ = strconv.Atoi(*str)
+	}
+	if stexp == 0 {
+		stexp = 600
+	}
 
 	oad := OAuthData{
 		Type:           getVal("type"),
@@ -225,6 +330,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		RedirectURL:    getVal("redirect_url"),
 		RequireCompany: rc,
 		UserInfo:       &ui,
+		SessionExpiry:  stexp,
 	}
 
 	// Validate application id
@@ -254,6 +360,10 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 
 	// Store values in the cookies
 	login := *oad.UserInfo.UserName
+	sessionExpiry := obj.sessionMaxAge
+	if oad.SessionExpiry != 0 {
+		sessionExpiry = oad.SessionExpiry
+	}
 
 	// login
 	obj.setCookie(w, appId+"-login", login, obj.cookieDefaultMaxAge)
@@ -293,28 +403,6 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Generate session access token. This expires in the session max age
-	accessToken, err :=
-		jwt.Sign(&CustomPayload{
-			Payload: jwt.Payload{
-				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
-				ExpirationTime: jwtNowAdjust(obj.sessionMaxAge),
-				NotBefore:      jwtNowAdjust(0),
-				Audience:       jwt.Audience(aud),
-				IssuedAt:       jwtNowAdjust(0),
-			},
-			UserName:      login,
-			ApplicationID: obj.applicationId,
-			DeviceID:      deviceId,
-			Verification:  vfyEnc,
-		}, jwt.NewHS256([]byte(sk)))
-	if err != nil {
-		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
-		return
-	}
-
-	obj.setCookie(w, appId+"-sessionid", string(accessToken), obj.sessionMaxAge)
-
 	// Generate refresh token. This expires the same as the login cookie. Used to regenerate the session token when it expires
 	refreshToken, err :=
 		jwt.Sign(&CustomPayload{
@@ -334,7 +422,29 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
 		return
 	}
-	obj.setCookie(w, appId+"-sessionid", string(refreshToken), obj.cookieDefaultMaxAge)
+	obj.setCookie(w, appId+"-refresh", string(refreshToken), obj.cookieDefaultMaxAge)
+
+	// Generate session access token. This expires in the session max age
+	accessToken, err :=
+		jwt.Sign(&CustomPayload{
+			Payload: jwt.Payload{
+				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+				ExpirationTime: jwtNowAdjust(sessionExpiry),
+				NotBefore:      jwtNowAdjust(0),
+				Audience:       jwt.Audience(aud),
+				IssuedAt:       jwtNowAdjust(0),
+			},
+			UserName:      login,
+			ApplicationID: obj.applicationId,
+			DeviceID:      deviceId,
+			Verification:  vfyEnc,
+		}, jwt.NewHS256([]byte(sk)))
+	if err != nil {
+		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
+		return
+	}
+
+	obj.setCookie(w, appId+"-sessionid", string(accessToken), sessionExpiry)
 
 	// Set a blank appdomain temporarily
 	obj.setCookie(w, appId+"-appdomain", "", obj.cookieDefaultMaxAge)

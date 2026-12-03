@@ -4,9 +4,11 @@ go 1.25.0
 
 require (
 	github.com/NarsilWorks-Inc/appcore/api v0.0.0-20260518030932-ad6375343824
+	github.com/eaglebush/urlbuilder v0.1.0
 	github.com/gbrlsnchs/jwt/v3 v3.0.1
 	github.com/go-chi/chi/v5 v5.2.5
 	github.com/segmentio/ksuid v1.0.4
+	github.com/stdutil/http v0.1.1
 )
 
 require (
@@ -16,7 +18,6 @@ require (
 	github.com/pentalion/common v0.1.0 // indirect
 	github.com/shopspring/decimal v1.4.0 // indirect
 	github.com/stdutil/event v0.1.0 // indirect
-	github.com/stdutil/http v0.1.1 // indirect
 	github.com/stdutil/log v0.1.3 // indirect
 	github.com/stdutil/name-value v0.1.0 // indirect
 	github.com/stdutil/result v0.1.1 // indirect

@@ -1,16 +1,22 @@
 {{ define "content"}}
-    <button onclick="showLoginPopup()">Use Login</button>
+    <script src="https://appcore-dev.vdimdci.com.ph/static/sdk/js/v1/auth.js" type="text/javascript"></script>
     <script type="text/javascript">
         async function showLoginPopup() {
             let auth = new AuthClient({
-                authorityTargetUrl: "https://appcore-dev.vdimdci.com.ph",
-                applicationId: "{{.ApplicationID}}",
-                clientId: "{{.ClientID}}",
-                scope: "{{.Scope}}",
-                state: "{{.State}}"
+                authorityTargetUrl: `{{AuthBaseURL}}/oauth/public/`,
+                applicationId: "{{ApplicationID}}",
+                clientId: "{{ClientID}}",
+                scope: "{{Scope}}",
+                state: "{{State}}",
+                redirectUrl: "{{RedirectURL}}"
             })
-            let result = await auth.login();
+            try {
+                let result = await auth.login();
+                console.log(result)
+            } catch(e) {
+                console.log(e)
+            }
         }
     </script>
-    <script src="https://appcore-dev.vdimdci.com.ph/static/sdk/js/v1/auth.js" type="text/javascript"></script>
+    <button onclick="showLoginPopup()">Use Login</button>
 {{end}}

@@ -16,6 +16,7 @@ require (
 	github.com/eaglebush/config v0.1.9 // indirect
 	github.com/eaglebush/datainfo v0.1.0 // indirect
 	github.com/eaglebush/menu v0.0.0-20240916082936-7afa3fa7b8b9 // indirect
+	github.com/eaglebush/urlbuilder v0.1.0 // indirect
 	github.com/gbrlsnchs/jwt/v3 v3.0.1 // indirect
 	github.com/go-chi/chi/v5 v5.5.0 // indirect
 	github.com/go-redis/redis/v8 v8.11.5 // indirect

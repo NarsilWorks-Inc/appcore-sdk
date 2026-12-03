@@ -18,6 +18,8 @@ github.com/eaglebush/datainfo v0.1.0 h1:tDQg2UcPrw6Lkjj98L3IS6hCCu4IhDCMr9Md4mb2
 github.com/eaglebush/datainfo v0.1.0/go.mod h1:X+/1ax+ZMKkVl+E5BDu+SE2TXxNYsF7OaO0kDzFyYcE=
 github.com/eaglebush/menu v0.0.0-20240916082936-7afa3fa7b8b9 h1:6QpnVBQ4L6H1PK+Y4SgyaSDRJY5/H1RPPGia0bH0YjI=
 github.com/eaglebush/menu v0.0.0-20240916082936-7afa3fa7b8b9/go.mod h1:f1IX9HiUPmkWE9Cq652xo0ThebFuBIty0/xp71nBtJk=
+github.com/eaglebush/urlbuilder v0.1.0 h1:d7uI92uv7G4kzoeniF+0XuGjDOhSj1G0AbSgSICKRgA=
+github.com/eaglebush/urlbuilder v0.1.0/go.mod h1:WtuCy62iNDPlGQOYpWcAHvlvRbVzkbyO/2kVhC1jkPI=
 github.com/fsnotify/fsnotify v1.4.9 h1:hsms1Qyu0jgnwNXIxa+/V/PDsU6CfLf6CNO8H7IWoS4=
 github.com/fsnotify/fsnotify v1.4.9/go.mod h1:znqG4EE+3YCdAaPaxE2ZRY/06pZUdp0tY4IgpuI1SZQ=
 github.com/gbrlsnchs/jwt/v3 v3.0.1 h1:lbUmgAKpxnClrKloyIwpxm4OuWeDl5wLk52G91ODPw4=

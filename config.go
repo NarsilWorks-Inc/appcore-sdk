@@ -22,6 +22,7 @@ type AuthClientConfig struct {
 	OAuthState            string
 	OAuthScope            string
 	OAuthResponseType     string
+	OAuthRedirectURL      string
 	Templates             map[string]string
 	Data                  any
 }
