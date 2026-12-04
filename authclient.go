@@ -24,23 +24,33 @@ var defaultFS embed.FS
 
 type (
 	AuthClient struct {
+		// AuthClient core fields
 		authBaseUrl           string
-		redirectUrl           string
-		applicationId         string
-		cookieSameSite        http.SameSite
-		cookiePath            string
-		cookieDomain          string
-		cookieDefaultMaxAge   int
-		sessionMaxAge         int
-		jwtSecret             string
-		clientId              string
-		responseType          string
-		state                 string
-		scope                 string
-		templates             map[string]string
-		switchCompanyFormName string
-		userDomains           string
 		routePath             string
+		switchCompanyFormName string
+		templates             map[string]string
+		userDomains           string
+
+		// Application fields
+		applicationId string
+		clientId      string
+		jwtSecret     string
+
+		// Cookie fields
+		cookieSameSite      http.SameSite
+		cookiePath          string
+		cookieDomain        string
+		cookieDefaultMaxAge int
+		sessionMaxAge       int
+
+		// OAuth fields
+		responseType string
+		state        string
+		scope        string
+		redirectUrl  string
+
+		// Internal
+		_regenerateState bool
 
 		// Template variables
 		Data any
@@ -79,6 +89,7 @@ type OAuthData struct {
 	SessionExpiry  int               `json:"session_expiry,omitempty"`
 }
 
+// New creates a new AuthClient
 func New(cfg AuthClientConfig) *AuthClient {
 	css := cfg.CookieSameSite
 	if css == 0 {
@@ -109,9 +120,11 @@ func New(cfg AuthClientConfig) *AuthClient {
 		scope = "user.name user.ideal user.display user.email"
 	}
 	state := cfg.OAuthState
+	regenState := false
 	if state == "" {
-		state, _ = encodeURLStable(fmt.Sprintf("%s-%s-%d", cfg.OAuthApplicationID, cfg.OAuthClientID, time.Now().UTC().UnixNano()), jsk)
+		regenState = true
 	}
+
 	respType := cfg.OAuthResponseType
 	if respType == "" {
 		respType = "code"
@@ -134,9 +147,16 @@ func New(cfg AuthClientConfig) *AuthClient {
 		responseType:          respType,
 		redirectUrl:           cfg.OAuthRedirectURL,
 		Data:                  cfg.Data,
+		_regenerateState:      regenState,
 	}
 }
 
+// RegisterRoutes registers the routes that handle requests
+//
+// Parameters:
+//
+//   - r: chi.Router
+//   - path: desired path to as a prefix to routes
 func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 	if obj.applicationId == "" {
 		return fmt.Errorf("application id not set")
@@ -159,6 +179,15 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 	r.Get(path+"/switch", obj.showSwitchCompany)
 	r.Post(path+"/switch", obj.switchHandler)
 	return nil
+}
+
+// GetPermissions retrieve the permissions of the authenticated user in an application
+//
+// Returns a map with the ff structure: map[<module id>][]{"CanAdd","CanEdit","CanDelete"}
+func (obj *AuthClient) GetPermissions() (map[string][]string, error) {
+	permMap := make(map[string][]string)
+
+	return permMap, nil
 }
 
 // RefreshToken checks for the current session and renews the session if not found in the cookies.
@@ -235,19 +264,25 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 
 // showLogin renders the page w
 func (obj *AuthClient) showLogin(w http.ResponseWriter, r *http.Request) {
-	if obj.clientId == "" {
-		http.Error(w, "client id is not set", http.StatusInternalServerError)
-		return
-	}
 	if obj.applicationId == "" {
 		http.Error(w, "application id is not set", http.StatusInternalServerError)
 		return
 	}
 
-	_, err := url.Parse(obj.authBaseUrl)
+	if obj.clientId == "" {
+		http.Error(w, "client id is not set", http.StatusInternalServerError)
+		return
+	}
+
+	abu, err := url.Parse(obj.authBaseUrl)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("invalid auth base url: %s", err.Error()), http.StatusInternalServerError)
 		return
+	}
+	obj.authBaseUrl = fmt.Sprintf("%s://%s", abu.Scheme, abu.Host)
+
+	if obj._regenerateState {
+		obj.state, _ = encodeURLStable(fmt.Sprintf("%s-%s-%d", obj.applicationId, obj.clientId, time.Now().UTC().UnixNano()), obj.jwtSecret)
 	}
 
 	parent, err := parseFile(template.New("root"), obj.templates, TEMPL_MAIN_LAYOUT)
@@ -368,12 +403,6 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	// login
 	obj.setCookie(w, appId+"-login", login, obj.cookieDefaultMaxAge)
 
-	authUrl, err := url.Parse(obj.authBaseUrl)
-	if err != nil {
-		http.Error(w, fmt.Sprintf("invalid auth base url: %s", err), http.StatusUnprocessableEntity)
-		return
-	}
-
 	audiUrl, err := url.Parse(obj.redirectUrl)
 	if err != nil {
 		http.Error(w, fmt.Sprintf("invalid redirect url: %s", err), http.StatusUnprocessableEntity)
@@ -407,7 +436,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	refreshToken, err :=
 		jwt.Sign(&CustomPayload{
 			Payload: jwt.Payload{
-				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+				Issuer:         obj.authBaseUrl,
 				ExpirationTime: jwtNowAdjust(obj.cookieDefaultMaxAge),
 				NotBefore:      jwtNowAdjust(0),
 				Audience:       jwt.Audience(aud),
@@ -428,7 +457,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	accessToken, err :=
 		jwt.Sign(&CustomPayload{
 			Payload: jwt.Payload{
-				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+				Issuer:         obj.authBaseUrl,
 				ExpirationTime: jwtNowAdjust(sessionExpiry),
 				NotBefore:      jwtNowAdjust(0),
 				Audience:       jwt.Audience(aud),
