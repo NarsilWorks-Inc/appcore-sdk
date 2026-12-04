@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/NarsilWorks-Inc/appcore/api/dto"
 	auth "github.com/NarsilWorks-Inc/appcore/api/dto"
 	ub "github.com/eaglebush/urlbuilder"
 	"github.com/gbrlsnchs/jwt/v3"
@@ -186,6 +187,22 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 // Returns a map with the ff structure: map[<module id>][]{"CanAdd","CanEdit","CanDelete"}
 func (obj *AuthClient) GetPermissions() (map[string][]string, error) {
 	permMap := make(map[string][]string)
+
+	rs := rqt.ReadApi[]()[*OAuthTokenResult](
+		ub.NewUrl(
+			obj.authBaseUrl,
+			ub.Path(dto.PathUserPermission),
+			ub.Path("modperm")
+			ub.Query("domid", domain),
+			ub.Query("appid", obj.applicationId),
+			ub.EndPathWithSlash(true),
+		).Build(),
+		"{}",
+		rqt.Headers(
+			map[string]string{
+				"Authorization": "Bearer " + refTkn,
+			}),
+	)
 
 	return permMap, nil
 }

@@ -1,15 +1,8 @@
 {
-    "APIEndpoints": [
-        {
-            "ID": "DEFAULT",
-            "Address": "http://localhost:15001",
-            "Token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c3IiOiJhZG1pbiIsImRvbSI6IiIsImF1ZCI6IkFQUENPUkUtQVVUSCIsImFwcCI6IkFQUENPUkUtQVVUSCIsIm1vZCI6Ik1BSU4iLCJkZXYiOiJzZXJ2ZXIiLCJuYmYiOjE3MzA5NTY4MTF9.JMegj1WGABlLD_aehgGnarDxahjiOr8dYIPSV1-rDGo"
-        }
-    ],
     "ApplicationID": "TESTAPP",
     "ApplicationName": "Test Application",
     "CookieDomain": "",
-    "CrossOriginDomains": ["appcore-test.vdimdci.com.ph"],
+    "CrossOriginDomains": ["appcore-dev.vdimdci.com.ph"],
     "HostExternalURL": "http://localhost:15000",
     "HostInternalURL": "http://localhost:15000",
     "ReadTimeout": 30,
@@ -17,19 +10,14 @@
     "HostPort": 15000,
     "Secrets": [
         {
-            "ID": "DEFAULT",
-            "Name": "AppCore API JWT",
+            "ID": "JWT",
+            "Name": "TESTAPP JWT",
             "Value": "ptaSIo6pRxEi7HZgS2uXeUfSWBfcQWKKKg8VKC5iATC"
         },
         {
             "ID": "TRANID",
             "Name": "AppCore Transaction ID",
             "Value": "2oVZvzSWzqNg6aogdTTUE2Kz0Mu"
-        },
-        {
-            "ID": "CMDCODEC",
-            "Name": "Command Encode / Decode",
-            "Value": "4KdWsdHejorPVJPTufyDo59ndO79Mvh8aDUwqCZlYOI="
         }
     ]
 }
