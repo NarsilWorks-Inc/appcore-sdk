@@ -186,7 +186,7 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 			return
 		}
 
-		// If the refresh token is there, redirect to login
+		// If the refresh token isn't there, redirect to login
 		refTkn, exists := getCookieValue(r, appId+"-refresh")
 		if exists || refTkn != "" {
 			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
