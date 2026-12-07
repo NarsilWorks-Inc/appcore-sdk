@@ -40,7 +40,7 @@ func main() {
 	}
 
 	// Initialize the authentication client
-	authCli := sdk.New(
+	authCli, err := sdk.New(
 		sdk.AuthClientConfig{
 			AuthBaseURL:        "https://appcore-dev.vdimdci.com.ph",
 			OAuthApplicationID: pgSvr.ID,
@@ -48,7 +48,12 @@ func main() {
 			OAuthRedirectURL:   "http://localhost:15000/oauth/result",
 			Data:               pb.Page{},
 			JWTSecret:          secret,
+			ReturnUrl:          "http://localhost:15000/",
 		})
+	if err != nil {
+		log.Printf("Error: %s", err.Error())
+		return
+	}
 
 	// Use the refresh token middleware to automatically refresh when the session id expires
 	pgSvr.Router.Use(authCli.RefreshToken)
