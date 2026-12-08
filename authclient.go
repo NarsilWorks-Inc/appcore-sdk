@@ -93,6 +93,27 @@ type (
 		SessionExpiry  int               `json:"session_expiry,omitempty"`
 		RefreshExpiry  int               `json:"refresh_expiry,omitempty"`
 	}
+
+	PathConstant   string
+	CookieConstant string
+)
+
+const (
+	PATH_LOGIN  PathConstant = "login"
+	PATH_RESULT PathConstant = "result"
+	PATH_LOGOUT PathConstant = "logout"
+	PATH_SWITCH PathConstant = "switch"
+)
+
+const (
+	COOKIE_DEVICE      CookieConstant = "device"
+	COOKIE_LOGIN       CookieConstant = "login"
+	COOKIE_DOMAINS     CookieConstant = "domains"
+	COOKIE_APPDOMAIN   CookieConstant = "appdomain"
+	COOKIE_SESSION     CookieConstant = "sessionid"
+	COOKIE_REFRESH     CookieConstant = "refresh"
+	COOKIE_REQUIRES_CO CookieConstant = "requires-company"
+	COOKIE_STATE       CookieConstant = "state"
 )
 
 // New creates a new AuthClient
@@ -211,18 +232,20 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 
 	obj.routePath = path
 
-	r.Get(path+"/login", obj.showLogin)
-	r.Post(path+"/result", obj.loginResultHandler)
+	r.Get(obj.getPath(PATH_LOGIN), obj.showLogin)
+	r.Post(obj.getPath(PATH_RESULT), obj.loginResultHandler)
+	r.Post(obj.getPath(PATH_LOGOUT), obj.logout)
 
-	r.Get(path+"/switch", obj.showSwitchCompany)
-	r.Post(path+"/switch", obj.switchHandler)
+	r.Get(obj.getPath(PATH_SWITCH), obj.showSwitchCompany)
+	r.Post(obj.getPath(PATH_SWITCH), obj.switchHandler)
 
 	obj._refreshTokenExcludedPaths =
 		append(obj._refreshTokenExcludedPaths,
 			[]string{
-				path + "/login",
-				path + "/result",
-				path + "/switch",
+				obj.getPath(PATH_LOGIN),
+				obj.getPath(PATH_RESULT),
+				obj.getPath(PATH_SWITCH),
+				obj.getPath(PATH_LOGOUT),
 			}...)
 	return nil
 }
@@ -233,17 +256,13 @@ func (obj *AuthClient) RegisterRoutes(r chi.Router, path string) error {
 func (obj *AuthClient) GetPermissions(r *http.Request) (map[string][]string, error) {
 	permMap := make(map[string][]string)
 
-	appId := obj.applicationId
-	domain, _ := getCookieValue(r, appId+"-appdomain")
-	sessionId, _ := getCookieValue(r, appId+"-sessionid")
-
+	// Domain and application id will be retrieved using the JWT
+	sessionId, _ := getCookieValue(r, obj.getCookieName(COOKIE_SESSION))
 	aup, err := getApi[rsl.ResultAny[[]auth.UserPermission]](
 		ub.NewUrl(
 			obj.authBaseUrl,
 			ub.Path(dto.PathUserPermission),
-			ub.Path("modperm"),
-			ub.Query("domid", domain),
-			ub.Query("appid", appId),
+			ub.Path("allperm"),
 			ub.EndPathWithSlash(true),
 		).Build(),
 		map[string]string{
@@ -251,10 +270,10 @@ func (obj *AuthClient) GetPermissions(r *http.Request) (map[string][]string, err
 		},
 	)
 	if err != nil {
-		return permMap, nil
+		return permMap, err
 	}
 	if !aup.OK() {
-		return permMap, nil
+		return permMap, fmt.Errorf("%s", aup.MessagesToStringRaw())
 	}
 
 	// Group permissions here
@@ -302,15 +321,11 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 			return
 		}
 
-		appId := obj.applicationId
-
 		// If the session is there, proceed to the next handler
-		accTkn, exists := getCookieValue(r, appId+"-sessionid")
-
+		accTkn, exists := getCookieValue(r, obj.getCookieName(COOKIE_SESSION))
 		if exists && accTkn != "" &&
 			func() bool {
-				_, err := isJwtValid(accTkn, obj.jwtSecret, true)
-				if err != nil {
+				if _, err := isJwtValid(accTkn, obj.jwtSecret, true); err != nil {
 					return false
 				}
 				return true
@@ -320,13 +335,13 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 		}
 
 		// If the refresh token isn't there, redirect to login
-		refTkn, exists := getCookieValue(r, appId+"-refresh")
+		refTkn, exists := getCookieValue(r, obj.getCookieName(COOKIE_REFRESH))
 		if !exists || refTkn == "" {
-			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
+			http.Redirect(w, r, obj.getPath(PATH_LOGIN), http.StatusFound)
 			return
 		}
 
-		domain, _ := getCookieValue(r, appId+"-appdomain")
+		domain, _ := getCookieValue(r, obj.getCookieName(COOKIE_APPDOMAIN))
 
 		rs, err := postApi[rsl.ResultAny[*OAuthTokenResult], any](
 			ub.NewUrl(
@@ -343,26 +358,26 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 			fmt.Printf("Error on RefreshToken: %s", rs.MessagesToString())
 
 			// Invalidate cookies
-			obj.setCookie(w, appId+"-login", "", -1)
-			obj.setCookie(w, appId+"-appdomain", "", -1)
+			obj.setCookie(w, obj.getCookieName(COOKIE_LOGIN), "", -1)
+			obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", -1)
 
 			// Standard token result
-			obj.setCookie(w, appId+"-sessionid", "", -1)
-			obj.setCookie(w, appId+"-refresh", "", -1)
+			obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), "", -1)
+			obj.setCookie(w, obj.getCookieName(COOKIE_REFRESH), "", -1)
 
 			// Show login but refresh page
-			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
+			http.Redirect(w, r, obj.getPath(PATH_LOGIN), http.StatusFound)
 			return
 		}
 		ors := rs.Data
 
 		if ors.AccessToken == "" || ors.AccessTokenExpiresIn < 0 {
-			http.Redirect(w, r, obj.routePath+"/login", http.StatusFound)
+			http.Redirect(w, r, obj.getPath(PATH_LOGIN), http.StatusFound)
 			return
 		}
 
 		// Write only the session id
-		obj.setCookie(w, appId+"-sessionid", ors.AccessToken, ors.AccessTokenExpiresIn)
+		obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), ors.AccessToken, ors.AccessTokenExpiresIn)
 
 		// Instead of serving the url requested, we redirect to it
 		// because the session needs to be retrieved from the browser
@@ -389,7 +404,7 @@ func (obj *AuthClient) showLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state, _ := encodeURLStable(fmt.Sprintf("%s-%s-%d", obj.applicationId, obj.clientId, time.Now().UTC().UnixNano()), obj.jwtSecret)
-	obj.setCookie(w, obj.applicationId+"-state", state, obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_STATE), state, obj.cookieDefaultMaxAge)
 
 	parent, err := parseFile(template.New("root"), obj.templates, TEMPL_MAIN_LAYOUT)
 	if err != nil {
@@ -477,8 +492,6 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	appId := obj.applicationId
-
 	if oad.Code == nil || *oad.Code == "" {
 		http.Error(w, "authorization code not found", http.StatusUnprocessableEntity)
 		return
@@ -487,7 +500,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	// Validate authorization code via API
 
 	// Get state from cookie
-	state, ckOK := getCookieValue(r, appId+"-state")
+	state, ckOK := getCookieValue(r, obj.getCookieName(COOKIE_STATE))
 	if !ckOK {
 		http.Error(w, "no cookies were found to process state", http.StatusUnprocessableEntity)
 		return
@@ -511,7 +524,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	// login
-	obj.setCookie(w, appId+"-login", login, obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_LOGIN), login, obj.cookieDefaultMaxAge)
 
 	audiUrl, err := url.Parse(obj.redirectUrl)
 	if err != nil {
@@ -523,10 +536,10 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	}
 
 	// Get device id. Page should have issued it already. But if not yet issued, create
-	deviceId, exists := getCookieValue(r, appId+"-device")
+	deviceId, exists := getCookieValue(r, obj.getCookieName(COOKIE_DEVICE))
 	if !exists {
 		deviceId = ksuid.New().String()
-		obj.setCookie(w, appId+"-device", deviceId, 34560000)
+		obj.setCookie(w, obj.getCookieName(COOKIE_DEVICE), deviceId, 34560000)
 	}
 
 	// Prepare secret keys for JWT generation
@@ -562,7 +575,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
 		return
 	}
-	obj.setCookie(w, appId+"-refresh", string(refreshToken), obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_REFRESH), string(refreshToken), obj.cookieDefaultMaxAge)
 
 	// Generate session access token. This expires in the session max age
 	accessToken, err :=
@@ -584,25 +597,25 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	obj.setCookie(w, appId+"-sessionid", string(accessToken), sessionExpiry)
+	obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), string(accessToken), sessionExpiry)
 
 	// Set a blank appdomain temporarily
-	obj.setCookie(w, appId+"-appdomain", "", obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", obj.cookieDefaultMaxAge)
 
 	// Indicate that the page requires company or not
 	// If a company requires company, this handler should
 	// redirect to a change company page.
-	obj.setCookie(w, appId+"-requires-company", strconv.FormatBool(oad.RequireCompany), obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_REQUIRES_CO), strconv.FormatBool(oad.RequireCompany), obj.cookieDefaultMaxAge)
 
 	// Delete the state cookie
-	obj.setCookie(w, obj.applicationId+"-state", "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_STATE), "", -1)
 
 	if oad.RequireCompany {
 		// Validate template, get cookies for later session update
 		if oad.Domains != nil && *oad.Domains != "" {
-			obj.setCookie(w, appId+"-domains", *oad.Domains, obj.cookieDefaultMaxAge)
+			obj.setCookie(w, obj.getCookieName(COOKIE_DOMAINS), *oad.Domains, obj.cookieDefaultMaxAge)
 
-			http.Redirect(w, r, obj.routePath+"/switch", http.StatusSeeOther)
+			http.Redirect(w, r, obj.getPath(PATH_SWITCH), http.StatusSeeOther)
 			return
 		}
 	}
@@ -621,7 +634,7 @@ func (obj *AuthClient) showSwitchCompany(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	userDomains, exists := getCookieValue(r, obj.applicationId+"-domains")
+	userDomains, exists := getCookieValue(r, obj.getCookieName(COOKIE_DOMAINS))
 	if !exists || userDomains == "" {
 		http.Error(w, "no company to switch to", http.StatusNoContent)
 		return
@@ -657,12 +670,12 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 	// Validate switch parameters. Invalid values will continue to redirect to the redirect URL
 	compId := r.FormValue(obj.switchCompanyFormName)
 	if compId == "" {
-		obj.setCookie(w, appId+"-appdomain", "", obj.cookieDefaultMaxAge)
+		obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", obj.cookieDefaultMaxAge)
 		http.Redirect(w, r, obj.returnUrl, http.StatusFound)
 		return
 	}
 
-	rcStr, exists := getCookieValue(r, appId+"-requires-company")
+	rcStr, exists := getCookieValue(r, obj.getCookieName(COOKIE_REQUIRES_CO))
 	if !exists {
 		http.Redirect(w, r, obj.returnUrl, http.StatusFound)
 		return
@@ -673,7 +686,7 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	deviceId, exists := getCookieValue(r, appId+"-device")
+	deviceId, exists := getCookieValue(r, obj.getCookieName(COOKIE_DEVICE))
 	if !exists {
 		http.Error(w, "no device id was set", http.StatusUnprocessableEntity)
 		return
@@ -684,13 +697,13 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionId, exists := getCookieValue(r, appId+"-sessionid")
+	sessionId, exists := getCookieValue(r, obj.getCookieName(COOKIE_SESSION))
 	if !exists {
 		http.Error(w, "no session id has been set", http.StatusUnprocessableEntity)
 		return
 	}
 
-	refreshToken, exists := getCookieValue(r, appId+"-refresh")
+	refreshToken, exists := getCookieValue(r, obj.getCookieName(COOKIE_REFRESH))
 	if !exists {
 		http.Error(w, "no refresh token has been set", http.StatusUnprocessableEntity)
 		return
@@ -783,8 +796,48 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	obj.setCookie(w, appId+"-appdomain", compId, obj.cookieDefaultMaxAge)
-	obj.setCookie(w, appId+"-refresh", string(newRefreshToken), obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), compId, obj.cookieDefaultMaxAge)
+	obj.setCookie(w, obj.getCookieName(COOKIE_REFRESH), string(newRefreshToken), obj.cookieDefaultMaxAge)
 
 	http.Redirect(w, r, obj.returnUrl, http.StatusFound)
+}
+
+func (obj *AuthClient) logout(w http.ResponseWriter, r *http.Request) {
+	obj.setCookie(w, obj.getCookieName(COOKIE_LOGIN), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_REFRESH), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_REQUIRES_CO), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_STATE), "", -1)
+	obj.setCookie(w, obj.getCookieName(COOKIE_DOMAINS), "", -1)
+
+	parent, err := parseFile(template.New("main.html"), obj.templates, TEMPL_MAIN_LAYOUT)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	// Insert a function to get the user domains array
+	childFuncs := template.FuncMap{
+		"LoginURL": func() any { return obj.getPath(PATH_LOGIN) },
+	}
+
+	child, err := parseFile(parent.Funcs(childFuncs), obj.templates, TEMPL_SHOW_LOGOUT)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("template embedded parsing error: %s", err), http.StatusNoContent)
+		return
+	}
+
+	if err = child.ExecuteTemplate(w, "main.html", obj.Data); err != nil {
+		http.Error(w, fmt.Sprintf("template execution error: %s", err), http.StatusNoContent)
+		return
+	}
+}
+
+func (obj *AuthClient) getPath(path PathConstant) string {
+	return obj.routePath + string(path)
+}
+
+func (obj *AuthClient) getCookieName(cookie CookieConstant) string {
+	return obj.applicationId + "-" + string(cookie)
 }

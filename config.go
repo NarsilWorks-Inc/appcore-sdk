@@ -5,6 +5,7 @@ import "net/http"
 const (
 	TEMPL_MAIN_LAYOUT    string = "main"
 	TEMPL_SHOW_LOGIN     string = "show_login"
+	TEMPL_SHOW_LOGOUT    string = "show_logout"
 	TEMPL_SWITCH_COMPANY string = "switch_company"
 )
 

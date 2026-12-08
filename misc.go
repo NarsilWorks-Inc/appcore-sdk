@@ -277,3 +277,4 @@ func postApi[T, S any](url string, headers map[string]string, data S) (T, error)
 	}
 	return v, nil
 }
+

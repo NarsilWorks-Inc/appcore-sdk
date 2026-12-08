@@ -3,7 +3,7 @@ module github.com/NarsilWorks-Inc/appcore-sdk/_examples
 go 1.27.1
 
 require (
-	github.com/NarsilWorks-Inc/appcore-sdk v0.0.0-20261127050616-7f8daa471b5c
+	github.com/NarsilWorks-Inc/appcore-sdk v0.0.0-20261207105706-4d279ebb6369
 	github.com/NarsilWorks-Inc/pagebase v0.1.46
 )
 
@@ -23,10 +23,10 @@ require (
 	github.com/go-redis/redis/v8 v8.11.5 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/jessevdk/go-flags v1.6.1 // indirect
-	github.com/klauspost/compress v1.20.3 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/magefile/mage v1.17.2 // indirect
-	github.com/nats-io/nats.go v1.55.0 // indirect
-	github.com/nats-io/nkeys v0.4.17 // indirect
+	github.com/nats-io/nats.go v1.56.0 // indirect
+	github.com/nats-io/nkeys v0.4.18 // indirect
 	github.com/nats-io/nuid v1.0.1 // indirect
 	github.com/oxtoacart/bpool v0.0.0-20190530202638-03653db5a59c // indirect
 	github.com/pentalion/common v0.1.0 // indirect
