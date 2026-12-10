@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"log"
 	"net/http"
 	"net/url"
 	"path"
@@ -31,6 +32,7 @@ type (
 	AuthClient struct {
 		// AuthClient core fields
 		authBaseUrl           string
+		authAPIUrl            string
 		returnUrl             string
 		routePath             string
 		switchCompanyFormName string
@@ -46,6 +48,7 @@ type (
 		cookiePath          string
 		cookieDomain        string
 		cookieDefaultMaxAge int
+		cookieSecure        bool
 		sessionMaxAge       int
 
 		// OAuth fields
@@ -56,6 +59,7 @@ type (
 		// Internal
 		_refreshTokenExcludedPaths []string
 		_refreshTokenExcludedExts  []string
+		_showLogs                  bool
 
 		// Template variables
 		Data any
@@ -63,12 +67,12 @@ type (
 
 	CustomPayload struct {
 		jwt.Payload
-		UserName      string
-		Domain        string
-		ApplicationID string
-		DeviceID      string
-		TenantID      string
-		Verification  string
+		UserName      string `json:"usr,omitempty"`
+		Domain        string `json:"dom,omitempty"`
+		ApplicationID string `json:"app,omitempty"`
+		DeviceID      string `json:"dev,omitempty"`
+		TenantID      string `json:"tnt,omitempty"`
+		Verification  string `json:"vfy,omitempty"`
 	}
 
 	// OAuthTokenResult represents authorization provider's response for token request
@@ -183,13 +187,29 @@ func New(cfg AuthClientConfig) (*AuthClient, error) {
 		".mp4", ".mpeg", ".mpg", ".ogv",
 		".ts", ".webm", ".wmv",
 	}
-	abu, err := url.Parse(cfg.AuthBaseURL)
+
+	abu, err := url.Parse(cfg.AuthBaseUrl)
 	if err != nil {
 		return nil, fmt.Errorf("invalid auth base url: %s", err.Error())
 	}
+	abUrl := fmt.Sprintf("%s://%s", abu.Scheme, abu.Host)
+
+	// Evaluate API URL. If the supplied URL is just a path, it means it
+	// will append to the base url
+	apiUrl := cfg.AuthAPIUrl
+	if strings.HasPrefix(apiUrl, "/") {
+		apiUrl = abUrl + apiUrl
+	} else {
+		aau, err := url.Parse(cfg.AuthAPIUrl)
+		if err != nil {
+			return nil, fmt.Errorf("invalid auth API url: %s", err.Error())
+		}
+		apiUrl = fmt.Sprintf("%s://%s", aau.Scheme, aau.Host) + aau.Path
+	}
 
 	return &AuthClient{
-		authBaseUrl:                fmt.Sprintf("%s://%s", abu.Scheme, abu.Host),
+		authBaseUrl:                abUrl,
+		authAPIUrl:                 apiUrl,
 		applicationId:              cfg.OAuthApplicationID,
 		clientId:                   cfg.OAuthClientID,
 		jwtSecret:                  jsk,
@@ -197,6 +217,7 @@ func New(cfg AuthClientConfig) (*AuthClient, error) {
 		cookiePath:                 cp,
 		cookieDefaultMaxAge:        dma,
 		cookieDomain:               cfg.CookieDomain,
+		cookieSecure:               cfg.CookieSecure,
 		sessionMaxAge:              sma,
 		templates:                  cfg.Templates,
 		switchCompanyFormName:      scfn,
@@ -207,6 +228,7 @@ func New(cfg AuthClientConfig) (*AuthClient, error) {
 		returnUrl:                  cfg.ReturnUrl,
 		_refreshTokenExcludedPaths: cfg.RefreshTokenExcludedPaths,
 		_refreshTokenExcludedExts:  fileExts,
+		_showLogs:                  cfg.ShowLogs,
 	}, nil
 }
 
@@ -260,7 +282,7 @@ func (obj *AuthClient) GetPermissions(r *http.Request) (map[string][]string, err
 	sessionId, _ := getCookieValue(r, obj.getCookieName(COOKIE_SESSION))
 	aup, err := getApi[rsl.ResultAny[[]auth.UserPermission]](
 		ub.NewUrl(
-			obj.authBaseUrl,
+			obj.authAPIUrl,
 			ub.Path(dto.PathUserPermission),
 			ub.Path("allperm"),
 			ub.EndPathWithSlash(true),
@@ -315,9 +337,9 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 			return
 		}
 
-		u, err := url.Parse(obj.authBaseUrl)
+		u, err := url.Parse(obj.authAPIUrl)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			http.Error(w, fmt.Sprintf("invalid auth base url: %s", err.Error()), http.StatusInternalServerError)
+			http.Error(w, fmt.Sprintf("invalid auth API URL: %s", err.Error()), http.StatusInternalServerError)
 			return
 		}
 
@@ -345,17 +367,25 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 
 		rs, err := postApi[rsl.ResultAny[*OAuthTokenResult], any](
 			ub.NewUrl(
-				obj.authBaseUrl,
+				obj.authAPIUrl,
+				ub.Path(dto.PathUserAuthorization),
 				ub.Query("mode", "refresh-token"),
 				ub.Query("domain", domain),
 				ub.EndPathWithSlash(true),
 			).Build(),
 			map[string]string{
 				"Authorization": "Bearer " + refTkn,
+				"Content-Type":  "application/json",
 			}, nil,
 		)
-		if !rs.OK() || rs.Data == nil {
-			fmt.Printf("Error on RefreshToken: %s", rs.MessagesToString())
+		if err != nil || !rs.OK() || rs.Data == nil {
+			if obj._showLogs {
+				if err != nil {
+					log.Printf("Error on RefreshToken: %s", err)
+				} else {
+					log.Printf("Error on RefreshToken: %s", rs.MessagesToString())
+				}
+			}
 
 			// Invalidate cookies
 			obj.setCookie(w, obj.getCookieName(COOKIE_LOGIN), "", -1)
@@ -363,7 +393,6 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 
 			// Standard token result
 			obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), "", -1)
-			obj.setCookie(w, obj.getCookieName(COOKIE_REFRESH), "", -1)
 
 			// Show login but refresh page
 			http.Redirect(w, r, obj.getPath(PATH_LOGIN), http.StatusFound)
@@ -559,17 +588,15 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	// Generate refresh token. This expires the same as the login cookie. Used to regenerate the session token when it expires
 	refreshToken, err :=
 		jwt.Sign(&CustomPayload{
-			Payload: jwt.Payload{
-				Issuer:         obj.authBaseUrl,
-				ExpirationTime: jwtNowAdjust(obj.cookieDefaultMaxAge),
-				NotBefore:      jwtNowAdjust(0),
-				Audience:       jwt.Audience(aud),
-				IssuedAt:       jwtNowAdjust(0),
-			},
-			UserName:      login,
-			ApplicationID: obj.applicationId,
-			DeviceID:      deviceId,
-			Verification:  vfyEnc,
+			Issuer:         obj.authBaseUrl,
+			ExpirationTime: jwtNowAdjust(obj.cookieDefaultMaxAge),
+			NotBefore:      jwtNowAdjust(0),
+			Audience:       jwt.Audience(aud),
+			IssuedAt:       jwtNowAdjust(0),
+			UserName:       login,
+			ApplicationID:  obj.applicationId,
+			DeviceID:       deviceId,
+			Verification:   vfyEnc,
 		}, jwt.NewHS256([]byte(sk)))
 	if err != nil {
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
@@ -580,17 +607,15 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 	// Generate session access token. This expires in the session max age
 	accessToken, err :=
 		jwt.Sign(&CustomPayload{
-			Payload: jwt.Payload{
-				Issuer:         obj.authBaseUrl,
-				ExpirationTime: jwtNowAdjust(sessionExpiry),
-				NotBefore:      jwtNowAdjust(0),
-				Audience:       jwt.Audience(aud),
-				IssuedAt:       jwtNowAdjust(0),
-			},
-			UserName:      login,
-			ApplicationID: obj.applicationId,
-			DeviceID:      deviceId,
-			Verification:  vfyEnc,
+			Issuer:         obj.authBaseUrl,
+			ExpirationTime: jwtNowAdjust(sessionExpiry),
+			NotBefore:      jwtNowAdjust(0),
+			Audience:       jwt.Audience(aud),
+			IssuedAt:       jwtNowAdjust(0),
+			UserName:       login,
+			ApplicationID:  obj.applicationId,
+			DeviceID:       deviceId,
+			Verification:   vfyEnc,
 		}, jwt.NewHS256([]byte(sk)))
 	if err != nil {
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
@@ -755,18 +780,16 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 	// Change token claims
 	newAccessToken, err :=
 		jwt.Sign(&CustomPayload{
-			Payload: jwt.Payload{
-				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
-				ExpirationTime: jwtNowAdjust(obj.sessionMaxAge),
-				NotBefore:      jwtNowAdjust(0),
-				Audience:       jwt.Audience(aud),
-				IssuedAt:       jwtNowAdjust(0),
-			},
-			UserName:      pl.UserName,
-			ApplicationID: obj.applicationId,
-			DeviceID:      deviceId,
-			Verification:  vfyEnc,
-			Domain:        compId,
+			Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+			ExpirationTime: jwtNowAdjust(obj.sessionMaxAge),
+			NotBefore:      jwtNowAdjust(0),
+			Audience:       jwt.Audience(aud),
+			IssuedAt:       jwtNowAdjust(0),
+			UserName:       pl.UserName,
+			ApplicationID:  obj.applicationId,
+			DeviceID:       deviceId,
+			Verification:   vfyEnc,
+			Domain:         compId,
 		}, jwt.NewHS256([]byte(sk)))
 	if err != nil {
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
@@ -778,18 +801,16 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 	// Generate refresh token. This expires the same as the login cookie. Used to regenerate the session token when it expires
 	newRefreshToken, err :=
 		jwt.Sign(&CustomPayload{
-			Payload: jwt.Payload{
-				Issuer:         authUrl.Scheme + "://" + authUrl.Host,
-				ExpirationTime: jwtNowAdjust(obj.cookieDefaultMaxAge),
-				NotBefore:      jwtNowAdjust(0),
-				Audience:       jwt.Audience(aud),
-				IssuedAt:       jwtNowAdjust(0),
-			},
-			UserName:      pl.UserName,
-			ApplicationID: obj.applicationId,
-			DeviceID:      deviceId,
-			Verification:  vfyEnc,
-			Domain:        compId,
+			Issuer:         authUrl.Scheme + "://" + authUrl.Host,
+			ExpirationTime: jwtNowAdjust(obj.cookieDefaultMaxAge),
+			NotBefore:      jwtNowAdjust(0),
+			Audience:       jwt.Audience(aud),
+			IssuedAt:       jwtNowAdjust(0),
+			UserName:       pl.UserName,
+			ApplicationID:  obj.applicationId,
+			DeviceID:       deviceId,
+			Verification:   vfyEnc,
+			Domain:         compId,
 		}, jwt.NewHS256([]byte(sk)))
 	if err != nil {
 		http.Error(w, fmt.Sprintf("can't sign jwt: %s", err), http.StatusUnprocessableEntity)
@@ -835,7 +856,7 @@ func (obj *AuthClient) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (obj *AuthClient) getPath(path PathConstant) string {
-	return obj.routePath + string(path)
+	return obj.routePath + "/" + string(path)
 }
 
 func (obj *AuthClient) getCookieName(cookie CookieConstant) string {

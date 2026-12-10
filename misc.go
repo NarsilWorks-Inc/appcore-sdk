@@ -183,6 +183,7 @@ func (obj *AuthClient) setCookie(w http.ResponseWriter, name, value string, maxA
 			Path:     obj.cookiePath,
 			MaxAge:   maxAge,
 			Domain:   obj.cookieDomain,
+			Secure:   obj.cookieSecure,
 			HttpOnly: true,
 		})
 }
@@ -272,9 +273,14 @@ func postApi[T, S any](url string, headers map[string]string, data S) (T, error)
 	if len(body) == 0 {
 		return v, errors.New("no response returned")
 	}
+
+	// Do not proceed to JSON if the content is not JSON
+	if ct := resp.Header.Get("Content-Type"); strings.ToLower(ct) != "application/json" {
+		return v, nil
+	}
+
 	if err = json.Unmarshal(body, &v); err != nil {
 		return v, err
 	}
 	return v, nil
 }
-

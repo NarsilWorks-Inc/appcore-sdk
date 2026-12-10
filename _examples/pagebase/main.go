@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/http"
 
 	sdk "github.com/NarsilWorks-Inc/appcore-sdk"
 	pb "github.com/NarsilWorks-Inc/pagebase"
@@ -21,15 +22,15 @@ func main() {
 	// The following secret has been generated and copied. The server does not store the secret plainly. It is stored encrypted.
 	// The verification code can be generated locally with application id by secret
 	//
-	// 1XG8jrMCwSUCMZsOs5jTmBm2THtLFHoXOLgPOWo2odo= (TESTAPP secret)
-	// 8p4swhUIbOZNMWWgxRqMseG+5iUhMhQRjMHL4yTME0rg7m4TK7kn5iBpR96uYYbV3Px6bKsqNw (TESTAPP VerificationCode)
+	// aujXCxLR1ajkBlwZbQNh5gUBqRNF2sFVWeESTrY_9UE (TESTAPP secret)
+	// JEt/SynkwA+7TP9G+RzXcOJwSPvapDpfAEKDfRVx1rRZptwfZw/oh+aJviwrmg/MmjMKxjlhJQ (TESTAPP VerificationCode)
 	stg := pgSvr.Settings
 	if stg == nil {
 		log.Println("Configuration settings are not present")
 		return
 	}
 
-	secret := "1XG8jrMCwSUCMZsOs5jTmBm2THtLFHoXOLgPOWo2odo="
+	secret := "aujXCxLR1ajkBlwZbQNh5gUBqRNF2sFVWeESTrY_9UE"
 	if si := stg.GetSecretInfo("DEFAULT"); si != nil {
 		secret = si.Value
 	}
@@ -42,13 +43,15 @@ func main() {
 	// Initialize the authentication client
 	authCli, err := sdk.New(
 		sdk.AuthClientConfig{
-			AuthBaseURL:        "https://appcore-dev.vdimdci.com.ph",
+			AuthBaseUrl:        "https://appcore-dev.vdimdci.com.ph",
+			AuthAPIUrl:         "https://appcore-dev.vdimdci.com.ph/api",
 			OAuthApplicationID: pgSvr.ID,
 			OAuthClientID:      tranId,
 			OAuthRedirectURL:   "http://localhost:15000/oauth/result",
 			Data:               pb.Page{},
 			JWTSecret:          secret,
 			ReturnUrl:          "http://localhost:15000/",
+			CookieSameSite:     http.SameSiteLaxMode,
 		})
 	if err != nil {
 		log.Printf("Error: %s", err.Error())
