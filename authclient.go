@@ -289,6 +289,7 @@ func (obj *AuthClient) GetPermissions(r *http.Request) (map[string][]string, err
 		).Build(),
 		map[string]string{
 			"Authorization": "Bearer " + sessionId,
+			"Content-Type":  "application/json",
 		},
 	)
 	if err != nil {
