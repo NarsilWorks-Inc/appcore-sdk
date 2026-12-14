@@ -370,7 +370,7 @@ func (obj *AuthClient) RefreshToken(next http.Handler) http.Handler {
 			ub.NewUrl(
 				obj.authAPIUrl,
 				ub.Path(dto.PathUserAuthorization),
-				ub.Query("mode", "refresh-token"),
+				ub.Path("refresh"),
 				ub.Query("domain", domain),
 				ub.EndPathWithSlash(true),
 			).Build(),
