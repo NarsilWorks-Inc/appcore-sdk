@@ -22,7 +22,7 @@ require (
 	github.com/stdutil/http v0.1.15 // indirect
 	github.com/stdutil/log v0.1.6 // indirect
 	github.com/stdutil/name-value v0.1.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
-	golang.org/x/exp v0.0.0-20261206190424-7640f1e0f9bf // indirect
+	golang.org/x/crypto v0.62.0 // indirect
+	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 )

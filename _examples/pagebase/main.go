@@ -1,11 +1,22 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	sdk "github.com/NarsilWorks-Inc/appcore-sdk"
 	pb "github.com/NarsilWorks-Inc/pagebase"
+)
+
+var (
+	authCli     *sdk.AuthClient
+	permissions map[string][]string
+	rw          sync.RWMutex
+	isOn        atomic.Bool
 )
 
 func main() {
@@ -41,7 +52,8 @@ func main() {
 	}
 
 	// Initialize the authentication client
-	authCli, err := sdk.New(
+	var err error
+	authCli, err = sdk.New(
 		sdk.AuthClientConfig{
 			AuthBaseUrl:        "https://appcore-dev.vdimdci.com.ph",
 			AuthAPIUrl:         "https://appcore-dev.vdimdci.com.ph/api",
@@ -59,12 +71,55 @@ func main() {
 	}
 
 	// Use the refresh token middleware to automatically refresh when the session id expires
-	pgSvr.Router.Use(authCli.RefreshToken)
+	pgSvr.Router.Use(authCli.RefreshToken, getPermissions)
 
 	// Register internal authentication client routes.
 	// In this example, the route would be /oauth/*
 	authCli.RegisterRoutes(pgSvr.Router, "/oauth")
 
+	// Create a timer to "expire" the permissions retrieved
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		isOn.Store(true)
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop() // Always stop the ticker to prevent memory leaks
+		for {
+			select {
+			case <-ticker.C:
+				newState := !isOn.Load()
+				isOn.Store(newState)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
 	// Serve
 	pgSvr.Serve()
+}
+
+func getPermissions(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// If the gate is not on, by pass getting permissions
+		if !isOn.Load() {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		rw.Lock()
+		defer rw.Unlock()
+		var err error
+		permissions, err = authCli.GetPermissions(r)
+		if err != nil {
+			log.Printf("Get Permissions Error: %s\n", err)
+			next.ServeHTTP(w, r)
+		}
+		log.Println(permissions)
+	})
 }

@@ -156,37 +156,7 @@ func New(cfg AuthClientConfig) (*AuthClient, error) {
 	}
 
 	// Add file extensions to filter
-
-	fileExts := []string{
-		// Scripts, Styles & Web Resources
-		".css", ".html", ".js", ".json", ".map", ".mjs", ".wasm", ".webmanifest", ".xml",
-
-		// Text & Documents
-		".csv", ".doc", ".docx", ".odt", ".ods", ".odp", ".pdf",
-		".ppt", ".pptx", ".rtf", ".txt", ".xls", ".xlsx",
-
-		// Archives & Compressed Files
-		".7z", ".bz2", ".gz", ".rar", ".tar",
-		".tgz", ".xz", ".zip", ".zst",
-
-		// Images & Icons
-		".avif", ".bmp", ".gif", ".heic",
-		".heif", ".ico", ".jfif", ".jpeg",
-		".jpg", ".png", ".svg", ".tif",
-		".tiff", ".webp",
-
-		// Fonts
-		".eot", ".otf", ".ttf", ".woff", ".woff2",
-
-		// Audio
-		".aac", ".aiff", ".flac", ".m4a", ".mid", ".midi",
-		".mp3", ".oga", ".ogg", ".opus", ".wav", ".wma",
-
-		// Video
-		".avi", ".m4v", ".mkv", ".mov",
-		".mp4", ".mpeg", ".mpg", ".ogv",
-		".ts", ".webm", ".wmv",
-	}
+	fileExts := getSupportedFileExtensions()
 
 	abu, err := url.Parse(cfg.AuthBaseUrl)
 	if err != nil {
