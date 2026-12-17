@@ -119,7 +119,10 @@ func getPermissions(next http.Handler) http.Handler {
 		if err != nil {
 			log.Printf("Get Permissions Error: %s\n", err)
 			next.ServeHTTP(w, r)
+			return
 		}
+		isOn.Store(false)
 		log.Println(permissions)
+		next.ServeHTTP(w, r)
 	})
 }

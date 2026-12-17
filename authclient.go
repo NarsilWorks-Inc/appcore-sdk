@@ -555,6 +555,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 		http.Error(w, fmt.Sprintf("verification encoding error: %s", err), http.StatusUnprocessableEntity)
 		return
 	}
+	defDom := "DEFAULT"
 
 	// Generate refresh token. This expires the same as the login cookie. Used to regenerate the session token when it expires
 	refreshToken, err :=
@@ -566,6 +567,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 			IssuedAt:       jwtNowAdjust(0),
 			UserName:       login,
 			ApplicationID:  obj.applicationId,
+			Domain:         defDom,
 			DeviceID:       deviceId,
 			Verification:   vfyEnc,
 		}, jwt.NewHS256([]byte(sk)))
@@ -585,6 +587,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 			IssuedAt:       jwtNowAdjust(0),
 			UserName:       login,
 			ApplicationID:  obj.applicationId,
+			Domain:         defDom,
 			DeviceID:       deviceId,
 			Verification:   vfyEnc,
 		}, jwt.NewHS256([]byte(sk)))
@@ -595,8 +598,8 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 
 	obj.setCookie(w, obj.getCookieName(COOKIE_SESSION), string(accessToken), sessionExpiry)
 
-	// Set a blank appdomain temporarily
-	obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", obj.cookieDefaultMaxAge)
+	// Set a default appdomain temporarily
+	obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), defDom, obj.cookieDefaultMaxAge)
 
 	// Indicate that the page requires company or not
 	// If a company requires company, this handler should
@@ -666,7 +669,7 @@ func (obj *AuthClient) switchHandler(w http.ResponseWriter, r *http.Request) {
 	// Validate switch parameters. Invalid values will continue to redirect to the redirect URL
 	compId := r.FormValue(obj.switchCompanyFormName)
 	if compId == "" {
-		obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "", obj.cookieDefaultMaxAge)
+		obj.setCookie(w, obj.getCookieName(COOKIE_APPDOMAIN), "DEFAULT", obj.cookieDefaultMaxAge)
 		http.Redirect(w, r, obj.returnUrl, http.StatusFound)
 		return
 	}
