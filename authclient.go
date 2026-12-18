@@ -499,7 +499,7 @@ func (obj *AuthClient) loginResultHandler(w http.ResponseWriter, r *http.Request
 
 	// Validate authorization code via API
 
-	// Get state from cookie
+	// Get state from the page that launched the popup
 	state, ckOK := getCookieValue(r, obj.getCookieName(COOKIE_STATE))
 	if !ckOK {
 		http.Error(w, "no cookies were found to process state", http.StatusUnprocessableEntity)
